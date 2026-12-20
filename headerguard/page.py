@@ -10,7 +10,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 # which CSP directive governs each kind of resource
 KIND_DIRECTIVE = {"script": "script-src", "style": "style-src", "img": "img-src", "font": "font-src",
@@ -18,6 +18,10 @@ KIND_DIRECTIVE = {"script": "script-src", "style": "style-src", "img": "img-src"
                   "form": "form-action", "worker": "worker-src"}
 CSS_URL = re.compile(r"""url\(\s*['"]?([^'")\s]+)""")
 FONT_FILE = re.compile(r"\.(?:woff2?|ttf|otf|eot)(?:[?#]|$)", re.I)
+# host[:port] as a browser accepts it: anything else in a page's URL must not reach a generated CSP or config
+HOST = re.compile(r"(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?|\[[0-9a-f:.]+\])(?::\d{1,5})?")
+SRI_HASH = re.compile(r"(?:^|\s)sha(?:256|384|512)-\S", re.I)   # browsers skip other algorithms
+HEAD_TAGS = {"html", "head", "title", "base", "link", "meta", "style", "script", "noscript", "template"}
 PRELOAD_AS = {"script": "script", "style": "style", "font": "font", "image": "img", "fetch": "connect",
               "audio": "media", "video": "media", "track": "media", "worker": "worker"}
 
@@ -49,6 +53,7 @@ class _Reader(HTMLParser):
     def __init__(self, url: str):
         super().__init__(convert_charrefs=True)
         self.page = Page(url)
+        self._in_body = False
         self._script: list[str] | None = None
         self._script_type = ""
         self._style: list[str] | None = None
@@ -57,12 +62,19 @@ class _Reader(HTMLParser):
         ref = (ref or "").strip()
         if not ref or ref.startswith(("#", "data:", "blob:", "javascript:", "about:", "mailto:", "tel:")):
             return
-        url = urljoin(self.page.base, ref)
-        if url.startswith(("http://", "https://")):
-            self.page.resources.append(Resource(kind, url, integrity))
+        try:
+            scheme, netloc, *rest = urlsplit(urljoin(self.page.base, ref))
+            host = netloc.rpartition("@")[2]
+            host = host.lower() if host.isascii() else host.encode("idna").decode("ascii")
+        except (ValueError, UnicodeError):    # e.g. "https://[x": one bad URL must not end the page
+            return
+        if scheme in ("http", "https") and HOST.fullmatch(host):
+            self.page.resources.append(Resource(kind, urlunsplit((scheme, host, *rest)), integrity))
 
     def handle_starttag(self, tag, attrs):
         a = {k.lower(): (v or "") for k, v in attrs}
+        self._in_body = self._in_body or tag not in HEAD_TAGS
+        pinned = bool(SRI_HASH.search(a.get("integrity", "")))
         for k, v in a.items():
             if k.startswith("on") and v.strip():
                 self.page.handlers.append(v)
@@ -71,22 +83,25 @@ class _Reader(HTMLParser):
         if a.get("href", "").strip().lower().startswith("javascript:") and tag == "a":
             self.page.js_urls += 1
         if tag == "base" and a.get("href"):
-            self.page.base = urljoin(self.page.base, a["href"])
+            try:
+                self.page.base = urljoin(self.page.base, a["href"])
+            except ValueError:
+                pass
         elif tag == "script":
             if a.get("src"):
-                self._add("script", a["src"], "integrity" in a)
+                self._add("script", a["src"], pinned)
             else:
                 self._script, self._script_type = [], a.get("type", "").strip().lower()
         elif tag == "link":
             rel = a.get("rel", "").lower().split()
             if "stylesheet" in rel:
-                self._add("style", a.get("href"), "integrity" in a)
+                self._add("style", a.get("href"), pinned)
             elif "manifest" in rel:
                 self._add("manifest", a.get("href"))
             elif {"preload", "modulepreload", "prefetch"} & set(rel):
                 kind = "script" if "modulepreload" in rel else PRELOAD_AS.get(a.get("as", "").lower())
                 if kind:
-                    self._add(kind, a.get("href"), "integrity" in a)
+                    self._add(kind, a.get("href"), pinned)
             elif "icon" in rel or "apple-touch-icon" in rel:
                 self._add("img", a.get("href"))
         elif tag in ("img", "source", "input") and (tag != "input" or a.get("type", "").lower() == "image"):
@@ -104,8 +119,9 @@ class _Reader(HTMLParser):
             self._add("frame", a.get("data") or a.get("src"))
         elif tag == "form":
             self._add("form", a.get("action") or self.page.base)
-        elif tag == "meta" and a.get("http-equiv", "").lower() == "content-security-policy":
-            self.page.meta_csp = a.get("content")
+        elif tag == "meta" and a.get("http-equiv", "").lower() == "content-security-policy" and not self._in_body \
+                and self.page.meta_csp is None:
+            self.page.meta_csp = a.get("content")       # browsers ignore a CSP <meta> outside <head>
         elif tag == "style":
             self.page.inline_styles += 1
             self._style = []
@@ -135,8 +151,9 @@ def read(html: str, url: str) -> Page:
     reader = _Reader(url)
     html = html.replace("\r\n", "\n").replace("\r", "\n")   # what the browser's parser does before hashing
     try:
+        # no close(): on 2 MB of unclosed tags it ran for minutes on Python 3.12 (quadratic), and a browser
+        # drops a tag left open at the end anyway
         reader.feed(html)
-        reader.close()
     except (AssertionError, ValueError):   # malformed markup: keep what was read
         pass
     return reader.page
@@ -149,4 +166,4 @@ def csp_hash(text: str) -> str:
 
 def origin_of(url: str) -> str:
     p = urlsplit(url)
-    return f"{p.scheme}://{p.netloc}"
+    return f"{p.scheme}://{p.netloc.rpartition('@')[2]}"
