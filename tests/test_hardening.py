@@ -173,7 +173,7 @@ class HostileServers(unittest.TestCase):
         report = cli.audit(server.url(scheme="https"), 3)
         checks = {c["id"]: c for c in report["checks"]}
         self.assertEqual((report["grade"], checks["tls"]["status"]), ("F", FAIL))
-        self.assertIn("self-signed", report["tls"]["error"])
+        self.assertRegex(report["tls"]["error"], "self.signed")   # OpenSSL 1.1 writes "self signed"
         self.assertEqual(checks["framing"]["status"], PASS)
 
 
@@ -252,7 +252,10 @@ class Grading(unittest.TestCase):
         self.assertEqual(checks["csp"].status, PASS)
         self.assertIn("<meta>", checks["csp"].detail)
         self.assertEqual(checks["framing"].status, FAIL)
-        self.assertEqual(by_id(page_snap(f"<body><p>hi</p>{meta}"))["csp"].status, FAIL)   # outside <head>
+        for ignored in (f"<body><p>hi</p>{meta}", f"<head><noscript>{meta}</noscript></head>",
+                        f"<head><template>{meta}</template></head>"):
+            with self.subTest(ignored):
+                self.assertEqual(by_id(page_snap(ignored))["csp"].status, FAIL)
 
     def test_every_csp_header_is_enforced(self):
         two = [("Content-Security-Policy", "frame-ancestors 'self'"), ("Content-Security-Policy", STRICT)]
@@ -304,6 +307,7 @@ class Output(unittest.TestCase):
         ordinary = "max-age 31536000, preload \u00b7 \u2714 \u0639\u0631\u0628\u064a"
         self.assertEqual(clean(ordinary), ordinary)
         self.assertEqual(clean("a\nb\u2066"), "a\\x0ab\\u2066")
+        self.assertEqual(clean("git\u200bhub.com\ufeff"), "git\\u200bhub.com\\ufeff")
 
 
 class SourceHygiene(unittest.TestCase):

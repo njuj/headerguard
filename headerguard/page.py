@@ -54,6 +54,7 @@ class _Reader(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.page = Page(url)
         self._in_body = False
+        self._inert = 0     # inside <noscript> or <template>, where a browser does not apply a <meta> policy
         self._script: list[str] | None = None
         self._script_type = ""
         self._style: list[str] | None = None
@@ -120,11 +121,13 @@ class _Reader(HTMLParser):
         elif tag == "form":
             self._add("form", a.get("action") or self.page.base)
         elif tag == "meta" and a.get("http-equiv", "").lower() == "content-security-policy" and not self._in_body \
-                and self.page.meta_csp is None:
+                and not self._inert and self.page.meta_csp is None:
             self.page.meta_csp = a.get("content")       # browsers ignore a CSP <meta> outside <head>
         elif tag == "style":
             self.page.inline_styles += 1
             self._style = []
+        elif tag in ("noscript", "template"):
+            self._inert += 1
 
     def handle_data(self, data):
         if self._script is not None:
@@ -133,6 +136,8 @@ class _Reader(HTMLParser):
             self._style.append(data)
 
     def handle_endtag(self, tag):
+        if tag in ("noscript", "template") and self._inert:
+            self._inert -= 1
         if tag == "style" and self._style is not None:
             # @font-face and background images declared in the page itself (BBC loads its fonts this way)
             for ref in CSS_URL.findall("".join(self._style)):

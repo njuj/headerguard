@@ -44,6 +44,7 @@ class _Budget:
         self.total = FETCH_TIMEOUTS * timeout
         self.end = time.monotonic() + self.total
         self.public: bool | None = None
+        self.last_read_capped = False   # the socket may time out a clock tick before monotonic() reaches end
 
         budget = self
 
@@ -64,6 +65,7 @@ class _Budget:
         left = self.end - time.monotonic()
         if left <= 0:
             raise TimeoutError(f"no complete answer within {self.total:g}s")
+        self.last_read_capped = left < self.timeout
         return min(self.timeout, left)
 
     def connect(self, address, timeout=None, *args, **kwargs) -> socket.socket:
@@ -158,9 +160,9 @@ def _get(url: str, budget: _Budget, verify: bool) -> Snapshot:
         if "html" in (response.headers.get("Content-Type") or "").lower() and not encoded:
             try:
                 raw = response.read(MAX_BODY)
-            except (OSError, ValueError, http.client.HTTPException):
-                if budget.spent:
-                    raise FetchError(f"{url}: {_timed_out(budget)}") from None
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                if budget.spent or isinstance(e, TimeoutError) and budget.last_read_capped:
+                    raise FetchError(f"{url}: no complete answer within {budget.total:g}s") from None
                 raw = b""
             charset = response.headers.get_content_charset() or "utf-8"
             try:

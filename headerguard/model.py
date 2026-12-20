@@ -7,8 +7,8 @@ from functools import cached_property
 from . import page as html
 
 PASS, WARN, FAIL, INFO = "pass", "warn", "fail", "info"
-# control characters, and the bidi controls that can reorder a line on screen
-UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+# control characters, bidi controls that can reorder a line on screen, and characters that print as nothing
+UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]")
 
 
 def clean(text) -> str:

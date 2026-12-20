@@ -27,12 +27,13 @@
   resource after it; it is now skipped. With `--fix` the page was parsed three times; it is parsed once.
 - HSTS with a 5,000-digit `max-age` crashed with `ValueError` (Python's 4,300-digit limit).
 - Terminal: escape sequences and bidi overrides from headers, cookie names and page URLs reached the text
-  report (`Server: ESC]0;...BEL` retitles the terminal). Control and bidi characters are now escaped in the
-  report, the `--fix` comments and error messages.
+  report (`Server: ESC]0;...BEL` retitles the terminal). Control, bidi and zero-width characters
+  (`git\u200bhub.com` prints as `github.com`) are now escaped in the report, the `--fix` comments and error
+  messages.
 
 ### Grading
-- A CSP in a `<meta http-equiv>` tag in `<head>` counts (it was graded as missing, -20); `frame-ancestors` is
-  still taken from headers only, as browsers do.
+- A CSP in a `<meta http-equiv>` tag in `<head>` counts (it was graded as missing, -20); one inside
+  `<noscript>` or `<template>` does not, and `frame-ancestors` is still taken from headers only, as browsers do.
 - Every enforced policy counts: a second `Content-Security-Policy` header and comma-separated policies in one
   header were ignored or misread. A weakness is reported only when no policy closes it.
 - `upgrade-insecure-requests` makes the browser fetch `http://` subresources over `https://`, so mixed content
