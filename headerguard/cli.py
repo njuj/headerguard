@@ -12,7 +12,7 @@ from . import __version__, fix
 from .checks import run_checks
 from .fetch import FetchError, fetch
 from .grade import GRADES, at_least, grade, score
-from .model import FAIL, INFO, PASS, WARN
+from .model import FAIL, INFO, PASS, WARN, clean
 
 STATUS_COLOR = {PASS: "32", WARN: "33", FAIL: "31", INFO: "2"}
 GRADE_COLOR = {"A+": "1;32", "A": "1;32", "B": "1;36", "C": "1;33", "D": "1;31", "F": "1;31"}
@@ -54,13 +54,13 @@ def render(report: dict, color: bool, glyphs: dict) -> str:
     meta = [str(report["status"])]
     tls = report["tls"] or {}
     if "version" in tls:
-        meta += [tls["version"], f"cert {tls['days_left']}d"]
+        meta += [clean(tls["version"]), f"cert {tls['days_left']}d"]
     elif "error" in tls:
         meta.append("certificate rejected")
     letter = report["grade"]
     badge = paint(f" {letter:<2} ", GRADE_COLOR[letter] + ";7")
     lines = [
-        paint(f" headerguard v{__version__}", "1;36") + f"  {g['arrow']}  {report['url']}  " + paint(sep.join(meta), "2"),
+        paint(f" headerguard v{__version__}", "1;36") + f"  {g['arrow']}  {clean(report['url'])}  " + paint(sep.join(meta), "2"),
         "",
         f"   GRADE  {badge}  " + paint(f"{report['score']}/100", "2"),
         "",
@@ -69,7 +69,7 @@ def render(report: dict, color: bool, glyphs: dict) -> str:
     for c in report["checks"]:
         penalty = paint(f"  -{c['penalty']}", STATUS_COLOR[c["status"]]) if c["penalty"] else ""
         lines.append(f"   {paint(g[c['status']], STATUS_COLOR[c['status']])} {c['title']:<{width}}  " +
-                     paint(c["detail"], "2" if c["status"] in (PASS, INFO) else "0") + penalty)
+                     paint(clean(c["detail"]), "2" if c["status"] in (PASS, INFO) else "0") + penalty)
     return "\n".join(lines) + "\n"
 
 
@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             reports.append(audit(url, args.timeout, args.fix))
         except FetchError as e:
-            print(f"headerguard: {e}", file=sys.stderr)
+            print(f"headerguard: {clean(e)}", file=sys.stderr)
             failed = True
 
     if args.json:

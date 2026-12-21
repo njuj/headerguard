@@ -40,16 +40,16 @@ $ headerguard github.com
 |---|---|---|
 | **HTTPS** | final URL is `https://` (http → https redirects are detected) | plain HTTP: **-30, grade capped at F** |
 | **TLS** | TLS 1.2+, certificate verifies, more than 14 days left | rejected/expired cert or TLS ≤ 1.1: **F** · expiring soon: -8 |
-| **HSTS** | `max-age` ≥ 180 days + `includeSubDomains` | missing -15 · short -8 · no subdomains -3 |
-| **CSP** | scripts locked down, `object-src 'none'`, `base-uri` set | missing -20 · report-only -15 · `unsafe-inline` without nonce/hash -10 · `unsafe-eval` -5 · wildcard sources -8 *(max -18)* |
+| **HSTS** | `max-age` ≥ 180 days + `includeSubDomains` | missing, `max-age=0` or no `max-age` -15 · short -8 · no subdomains -3 |
+| **CSP** | scripts locked down, `object-src 'none'`, `base-uri` set (header or `<meta>` in `<head>`) | missing -20 · report-only -15 · `unsafe-inline` without nonce/hash -10 · `unsafe-eval` -5 · wildcard sources -8 *(max -18)* |
 | **Clickjacking** | `frame-ancestors` or `X-Frame-Options: DENY/SAMEORIGIN` | -10 |
 | **MIME sniffing** | `X-Content-Type-Options: nosniff` | -5 |
 | **Referrer-Policy** | anything that doesn't leak full URLs | missing -3 · `unsafe-url` / `no-referrer-when-downgrade` -5 |
 | **Permissions-Policy** | present | -3 |
 | **Cookies** | every `Set-Cookie` has `Secure` (on HTTPS), `HttpOnly`, `SameSite` | -2 per cookie *(max -8)* |
 | **Version disclosure** | no versioned `Server`, no `X-Powered-By` / `X-AspNet-Version` | -2 per banner *(max -6)* |
-| **Subresource Integrity** | every third-party `<script>` / stylesheet has `integrity=` | -2 per origin *(max -6)* |
-| **Mixed content** | everything the page loads is `https://` | active (script, style, frame, font) -10 · images/media -3 |
+| **Subresource Integrity** | every third-party `<script>` / stylesheet has `integrity=` with a sha256/384/512 hash | -2 per origin *(max -6)* |
+| **Mixed content** | everything the page loads is `https://`, or the CSP has `upgrade-insecure-requests` | active (script, style, frame, font) -10 · images/media -3 |
 | **Forms** | no form on an HTTPS page posts to `http://` | -10 |
 | **COOP**, legacy `X-XSS-Protection` | reported for information | 0 |
 
@@ -58,6 +58,8 @@ $ headerguard github.com
 ### Details that matter
 
 * **CSP is parsed per the spec, not grepped.** Only the first occurrence of a directive counts, `script-src` falls back to `default-src`, and `'unsafe-inline'` is *not* penalised when a nonce, hash or `'strict-dynamic'` is present (CSP2+ browsers ignore it then).
+* **Every enforced CSP counts.** Browsers enforce each `Content-Security-Policy` header, each comma-separated policy in one, and a `<meta http-equiv>` policy in `<head>`; a request has to pass all of them, so a weakness is reported only when no policy closes it. `frame-ancestors` is not read from `<meta>`, because browsers ignore it there.
+* **HSTS that switches itself off is missing.** `max-age=0` tells browsers to forget the host, and a header without `max-age` is ignored; both are graded like no header.
 * **Referrer-Policy honours fallback lists:** in `unsafe-url, no-referrer` the last policy wins.
 * **A rejected certificate still gets a full report.** headerguard re-fetches without verification, grades the headers anyway, and records the TLS failure. Run it on `expired.badssl.com` to see this. Python validates against the OS trust store and does not fetch missing intermediates, so a server that sends an incomplete chain gets reported as well. Browsers sometimes hide that bug, while `curl`, mobile apps and API clients break on it.
 * **4xx/5xx responses are graded too.** Error pages are part of your attack surface.
@@ -162,6 +164,7 @@ headerguard/
 └── cli.py      argparse, renderer, exit codes
 tests/          every check is tested against hand-built snapshots (no network in tests)
 tests/csp_in_chrome.py   the generated CSP enforced on live sites in headless Chrome
+tests/config_in_servers.py   the --fix output loaded into real nginx, Apache and Caddy (CI)
 ```
 
 Every check is a pure function of a `Snapshot`, so the whole test suite runs offline in milliseconds:
@@ -169,6 +172,26 @@ Every check is a pure function of a `Snapshot`, so the whole test suite runs off
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+## Safety and limits
+
+headerguard reads answers from servers it does not control, and pages that may be built to fool it.
+
+* **Network.** Only `http://` and `https://` URLs are fetched. Redirects are followed to `http://` and `https://` only (urllib's own limit: 10 redirects, the same URL at most 4 times); a redirect to `ftp:`, `file:` or a loop is a fetch error, not a grade. A fetch that started at a public address may not continue to a private, loopback or link-local one (`10.x`, `127.x`, `169.254.169.254`…); this is checked on the address actually connected to, so a name that resolves differently on the second lookup does not get around it.
+* **Time.** `--timeout` applies to the connection and to each read, and the whole fetch of one URL (redirects, body, TLS handshake) is cut at three times that. A server that sends one byte just inside each read timeout used to hold the run for as long as it liked (30 bytes at one per second held 0.2.0 for 30 s with `--timeout 2`; there was no upper bound); it now ends after 6 s.
+* **Size.** At most 2 MB of the body is read, and only when it is HTML and not compressed (headerguard does not ask for compression; a `Content-Encoding: gzip` body is not inflated and the page checks are skipped). Python's HTTP client refuses more than 100 headers or a header line over 64 KB; that, a broken status line or a broken chunked body is reported as a fetch error (exit code 2), not a traceback.
+* **HTML.** The page is parsed once and never run. Unclosed tags no longer make the parser quadratic: 2 MB of `<a ` took over 120 s on Python 3.12 and now takes about 1 s. The slowest 2 MB pages measured (`<` repeated, or tags nested 400,000 deep) take 3 to 7 s on Python 3.12 and about 3 s on 3.15.
+* **Generated config.** A URL from the page reaches the CSP only through its scheme and host, and only if the host is a plain DNS name or IP address (an internationalised name is written as punycode; a user name and password are dropped). Quotes, `;`, `$`, `{}`, `%`, spaces and backslashes in a page's URLs therefore never reach the nginx, Apache or Caddy output, and the notes, which quote cookie names from the server, have control characters escaped so a folded header cannot start a config line. CI loads the output for the test page and for a page built to break out of it into real nginx, Apache and Caddy and compares the headers they send (`tests/config_in_servers.py`).
+* **Terminal.** Text from the server or the page (header values, cookie names, URLs, error messages) is printed with control characters, bidi overrides and zero-width characters escaped (`\x1b`, `\u202e`, `\u200b`); the JSON output escapes them as JSON does.
+
+Known limitations:
+
+* Only the first CSP `<meta>` in `<head>` is read; a second one is ignored, which can only under-credit a site.
+* CSP policies are combined per weakness (`'unsafe-inline'`, `'unsafe-eval'`, wildcards, `object-src`, `base-uri`), not by evaluating every source list against every request.
+* The public-to-private rule sees the proxy's address when `http_proxy` / `https_proxy` is set, and it does not stop a URL you give that is private to begin with.
+* The TLS details come from a second handshake with the final host, which may reach a different server behind the same name.
+* Internationalised host names are converted with Python's IDNA 2003 codec, which differs from browsers for a few characters (such as `ß`).
+* The `headers` output (Netlify, Cloudflare Pages) is not checked against a real host.
 
 ## Ethics
 

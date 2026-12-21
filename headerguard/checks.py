@@ -11,6 +11,9 @@ HSTS_MIN_AGE = 15_552_000  # 180 days
 STRICT_SOURCES = ("'nonce-", "'sha256-", "'sha384-", "'sha512-", "'strict-dynamic'")
 LEAKY_HEADERS = ("X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator")
 WEAK_TLS = {"SSLv3", "TLSv1", "TLSv1.1"}
+NO_SCRIPT_SRC = "no script-src or default-src"
+SCRIPT_ISSUES = ("scripts allow 'unsafe-inline'", "scripts allow 'unsafe-eval'", "wildcard script source")
+OTHER_ISSUES = ("object-src is not 'none'", "no base-uri")
 
 
 def parse_csp(value: str) -> dict[str, list[str]]:
@@ -56,7 +59,11 @@ def check_hsts(s: Snapshot) -> Check:
     if not value:
         return Check("hsts", title, FAIL, "missing: the first visit can be downgraded to HTTP", 15)
     m = re.search(r"max-age\s*=\s*\"?(\d+)", value, re.I)
-    age = int(m.group(1)) if m else 0
+    if not m:
+        return Check("hsts", title, FAIL, "no max-age: browsers ignore the header", 15)
+    age = int(m.group(1)[:19])   # more digits only mean longer; int() refuses 4,300 or more
+    if age == 0:
+        return Check("hsts", title, FAIL, "max-age=0 tells browsers to forget HSTS", 15)
     lowered = value.lower()
     notes, penalty = [f"max-age {age}"], 0
     if age < HSTS_MIN_AGE:
@@ -70,46 +77,66 @@ def check_hsts(s: Snapshot) -> Check:
     return Check("hsts", title, WARN if penalty else PASS, ", ".join(notes), penalty)
 
 
-def check_csp(s: Snapshot) -> Check:
-    title = "Content-Security-Policy"
-    value = s.get(title)
-    if not value:
-        if s.get("Content-Security-Policy-Report-Only"):
-            return Check("csp", title, WARN, "report-only: violations are logged, not blocked", 15)
-        return Check("csp", title, FAIL, "missing: no defense-in-depth against XSS", 20)
+def header_policies(s: Snapshot) -> list[dict[str, list[str]]]:
+    """Every enforced policy sent as a header: browsers enforce each header, and each comma-separated policy in one."""
+    return [parse_csp(p) for v in s.get_all("Content-Security-Policy") for p in v.split(",") if p.strip()]
 
-    csp = parse_csp(value)
+
+def policies(s: Snapshot) -> list[dict[str, list[str]]]:
+    """The header policies, plus a <meta> one from the page's <head>."""
+    meta = s.page.meta_csp if s.page else None
+    return header_policies(s) + ([parse_csp(meta)] if meta and meta.strip() else [])
+
+
+def _csp_issues(csp: dict[str, list[str]]) -> dict[str, int]:
     scripts = csp.get("script-src", csp.get("default-src"))
-    issues, penalty = [], 0
+    issues = {}
     if scripts is None:
-        issues.append("no script-src or default-src")
-        penalty += 10
+        issues[NO_SCRIPT_SRC] = 10
     else:
         strict = any(t.startswith(STRICT_SOURCES) for t in scripts)
         # CSP2+ browsers ignore 'unsafe-inline' when a nonce or hash is present
         if "'unsafe-inline'" in scripts and not strict:
-            issues.append("scripts allow 'unsafe-inline'")
-            penalty += 10
+            issues[SCRIPT_ISSUES[0]] = 10
         if "'unsafe-eval'" in scripts:
-            issues.append("scripts allow 'unsafe-eval'")
-            penalty += 5
+            issues[SCRIPT_ISSUES[1]] = 5
         if "'strict-dynamic'" not in scripts and any(t in ("*", "http:", "https:", "data:") for t in scripts):
-            issues.append("wildcard script source")
-            penalty += 8
+            issues[SCRIPT_ISSUES[2]] = 8
     if csp.get("object-src", csp.get("default-src")) != ["'none'"]:
-        issues.append("object-src is not 'none'")
-        penalty += 2
+        issues[OTHER_ISSUES[0]] = 2
     if "base-uri" not in csp:
-        issues.append("no base-uri")
-        penalty += 2
+        issues[OTHER_ISSUES[1]] = 2
+    return issues
+
+
+def check_csp(s: Snapshot) -> Check:
+    title = "Content-Security-Policy"
+    enforced = policies(s)
+    if not enforced:
+        if s.get("Content-Security-Policy-Report-Only"):
+            return Check("csp", title, WARN, "report-only: violations are logged, not blocked", 15)
+        return Check("csp", title, FAIL, "missing: no defense-in-depth against XSS", 20)
+
+    # a request must pass every policy, so a weakness counts only when no policy closes it;
+    # a policy without script-src or default-src leaves every script weakness open
+    found = [_csp_issues(csp) for csp in enforced]
+
+    def left_open(issue):
+        return all(issue in f or (issue in SCRIPT_ISSUES and NO_SCRIPT_SRC in f) for f in found)
+
+    points = {issue: p for f in found for issue, p in f.items()}
+    issues = {issue: points[issue] for issue in (NO_SCRIPT_SRC, *SCRIPT_ISSUES, *OTHER_ISSUES)
+              if issue in points and left_open(issue)}
+    where = " (in a <meta> tag)" if not header_policies(s) else ""
     if issues:
-        return Check("csp", title, WARN, ", ".join(issues), min(penalty, 18))
-    return Check("csp", title, PASS, f"strict policy, {len(csp)} directives")
+        return Check("csp", title, WARN, ", ".join(issues) + where, min(sum(issues.values()), 18))
+    return Check("csp", title, PASS, f"strict policy, {sum(len(csp) for csp in enforced)} directives" + where)
 
 
 def check_framing(s: Snapshot) -> Check:
     title = "Clickjacking"
-    ancestors = parse_csp(s.get("Content-Security-Policy") or "").get("frame-ancestors")
+    # frame-ancestors in a <meta> policy is ignored by browsers
+    ancestors = next((csp["frame-ancestors"] for csp in header_policies(s) if "frame-ancestors" in csp), None)
     if ancestors is not None:
         return Check("framing", title, PASS, "CSP frame-ancestors " + " ".join(ancestors))
     xfo = (s.get("X-Frame-Options") or "").strip().upper()
@@ -189,13 +216,9 @@ def check_legacy_xss(s: Snapshot) -> Check | None:
     return None
 
 
-def _page(s: Snapshot):
-    return html.read(s.body, s.url) if s.body else None
-
-
 def check_sri(s: Snapshot, p=None) -> Check | None:
     """Scripts and stylesheets from another origin without `integrity`: whoever controls that host controls the page."""
-    p = p or _page(s)
+    p = p or s.page
     if p is None:
         return None
     own = html.origin_of(s.url)
@@ -213,10 +236,13 @@ def check_sri(s: Snapshot, p=None) -> Check | None:
 
 def check_mixed(s: Snapshot, p=None) -> Check | None:
     """http:// resources on an https page: scripts, styles and frames are blocked by browsers or hijackable."""
-    p = p or _page(s)
+    p = p or s.page
     if p is None or not s.https:
         return None
     insecure = [r for r in p.resources if r.url.startswith("http://") and r.kind != "form"]
+    if insecure and any("upgrade-insecure-requests" in csp for csp in policies(s)):
+        return Check("mixed", "Mixed content", PASS,
+                     f"{len(insecure)} http:// resource(s), fetched over https:// by upgrade-insecure-requests")
     active = [r for r in insecure if r.kind in ("script", "style", "frame", "font", "connect", "worker")]
     if active:
         return Check("mixed", "Mixed content", FAIL,
@@ -228,7 +254,7 @@ def check_mixed(s: Snapshot, p=None) -> Check | None:
 
 
 def check_forms(s: Snapshot, p=None) -> Check | None:
-    p = p or _page(s)
+    p = p or s.page
     forms = [r for r in (p.resources if p else []) if r.kind == "form"]
     if not forms:
         return None
@@ -244,6 +270,6 @@ PAGE_CHECKS = (check_sri, check_mixed, check_forms)
 
 
 def run_checks(s: Snapshot) -> list[Check]:
-    p = _page(s)
+    p = s.page
     out = [check(s) for check in CHECKS] + ([check(s, p) for check in PAGE_CHECKS] if p else [])
     return [c for c in out if c is not None]

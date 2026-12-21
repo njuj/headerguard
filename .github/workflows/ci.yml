@@ -25,3 +25,20 @@ jobs:
           headerguard --version
           headerguard github.com --min-grade C
           headerguard example.com --fix caddy
+
+  servers:
+    # the --fix output loaded into real nginx, Apache and Caddy, including a page built to break out of it
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: install nginx, apache2 and caddy without starting them
+        run: |
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d
+          sudo chmod +x /usr/sbin/policy-rc.d
+          sudo apt-get update
+          sudo apt-get install -y nginx apache2 caddy
+      - name: generated config in real servers
+        run: python tests/config_in_servers.py

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from . import page as html
 from .checks import run_checks
-from .model import PASS, Snapshot
+from .model import PASS, Snapshot, clean
 
 SERVERS = ("nginx", "apache", "caddy", "headers")
 HSTS = "max-age=63072000; includeSubDomains"
@@ -86,7 +86,7 @@ def recommend(s: Snapshot) -> tuple[list[tuple[str, str]], list[str], list[str]]
         headers.append(("Strict-Transport-Security", HSTS))
         notes.append("HSTS: add '; preload' and submit to hstspreload.org only once every subdomain serves HTTPS")
     if not ok("csp"):
-        p = html.read(s.body, s.url) if s.body else html.Page(s.url)
+        p = s.page or html.Page(s.url)
         csp, csp_notes = build_csp(p, s.url)
         headers.append(("Content-Security-Policy-Report-Only", csp))
         notes += ["CSP: " + n for n in csp_notes]
@@ -111,8 +111,8 @@ def recommend(s: Snapshot) -> tuple[list[tuple[str, str]], list[str], list[str]]
 def render(s: Snapshot, server: str) -> str:
     headers, banners, notes = recommend(s)
     if not headers and not banners:
-        return f"# headerguard: {s.url} already sends every header it checks for; nothing to add\n"
-    head = f"headerguard --fix {server} for {s.url}"
+        return f"# headerguard: {clean(s.url)} already sends every header it checks for; nothing to add\n"
+    head = f"headerguard --fix {server} for {clean(s.url)}"
     if server == "nginx":
         out = [f"# {head}", "# inside the server { } block (add_header in a location { } replaces these: repeat them there)"]
         out += [f'add_header {h} "{v}" always;' for h, v in headers]
@@ -129,5 +129,5 @@ def render(s: Snapshot, server: str) -> str:
     else:
         out = [f"# {head}", "# a _headers file (Netlify, Cloudflare Pages)", "/*"]
         out += [f"  {h}: {v}" for h, v in headers]
-    out += [""] + [f"# note: {n}" for n in notes]
+    out += [""] + [f"# note: {clean(n)}" for n in notes]   # notes quote cookie names: never a new config line
     return "\n".join(out) + "\n"
