@@ -18,20 +18,20 @@ $ headerguard github.com
 
    GRADE   A    93/100
 
-   ✔ HTTPS                       served over HTTPS
-   ✔ TLS                         TLSv1.3, certificate valid for 68 more days (Sectigo Limited)
-   ✔ Strict-Transport-Security   max-age 31536000, preload
-   ✔ Content-Security-Policy     strict policy, 15 directives
-   ✔ Clickjacking                CSP frame-ancestors 'none'
-   ✔ X-Content-Type-Options      nosniff
-   ✔ Referrer-Policy             strict-origin-when-cross-origin
-   ⚠ Permissions-Policy          missing: camera, mic, geolocation etc. not restricted  -3
-   · Cross-Origin-Opener-Policy  not set (needed for cross-origin isolation)
-   ⚠ Cookies                     _octo without HttpOnly  -2
-   ✔ Version disclosure          no version banners
-   ⚠ Subresource Integrity       64 third-party file(s) without integrity= from github.githubassets.com  -2
-   ✔ Mixed content               every resource over https://
-   ✔ Forms                       2 form(s), all submit over https://
+   pass HTTPS                       served over HTTPS
+   pass TLS                         TLSv1.3, certificate valid for 68 more days (Sectigo Limited)
+   pass Strict-Transport-Security   max-age 31536000, preload
+   pass Content-Security-Policy     strict policy, 15 directives
+   pass Clickjacking                CSP frame-ancestors 'none'
+   pass X-Content-Type-Options      nosniff
+   pass Referrer-Policy             strict-origin-when-cross-origin
+   warn Permissions-Policy          missing: camera, mic, geolocation etc. not restricted  -3
+   info Cross-Origin-Opener-Policy  not set (needed for cross-origin isolation)
+   warn Cookies                     _octo without HttpOnly  -2
+   pass Version disclosure          no version banners
+   warn Subresource Integrity       64 third-party file(s) without integrity= from github.githubassets.com  -2
+   pass Mixed content               every resource over https://
+   pass Forms                       2 form(s), all submit over https://
 ```
 
 ## What it checks
@@ -74,19 +74,19 @@ $ headerguard rust-lang.org --fix nginx | cut -c1-104
 
    GRADE   F    44/100
 
-   ✔ HTTPS                       served over HTTPS
-   ✔ TLS                         TLSv1.3, certificate valid for 29 more days (Let's Encrypt)
-   ✖ Strict-Transport-Security   missing: the first visit can be downgraded to HTTP  -15
-   ✖ Content-Security-Policy     missing: no defense-in-depth against XSS  -20
-   ✖ Clickjacking                no X-Frame-Options or CSP frame-ancestors  -10
-   ✖ X-Content-Type-Options      missing: browsers may MIME-sniff responses  -5
-   ⚠ Referrer-Policy             missing: browser default applies  -3
-   ⚠ Permissions-Policy          missing: camera, mic, geolocation etc. not restricted  -3
-   · Cross-Origin-Opener-Policy  not set (needed for cross-origin isolation)
-   · Cookies                     no cookies set
-   ✔ Version disclosure          no version banners
-   · Subresource Integrity       no third-party scripts or stylesheets
-   ✔ Mixed content               every resource over https://
+   pass HTTPS                       served over HTTPS
+   pass TLS                         TLSv1.3, certificate valid for 29 more days (Let's Encrypt)
+   fail Strict-Transport-Security   missing: the first visit can be downgraded to HTTP  -15
+   fail Content-Security-Policy     missing: no defense-in-depth against XSS  -20
+   fail Clickjacking                no X-Frame-Options or CSP frame-ancestors  -10
+   fail X-Content-Type-Options      missing: browsers may MIME-sniff responses  -5
+   warn Referrer-Policy             missing: browser default applies  -3
+   warn Permissions-Policy          missing: camera, mic, geolocation etc. not restricted  -3
+   info Cross-Origin-Opener-Policy  not set (needed for cross-origin isolation)
+   info Cookies                     no cookies set
+   pass Version disclosure          no version banners
+   info Subresource Integrity       no third-party scripts or stylesheets
+   pass Mixed content               every resource over https://
 
 # headerguard --fix nginx for https://rust-lang.org
 # inside the server { } block (add_header in a location { } replaces these: repeat them there)
