@@ -11,7 +11,7 @@ PASS, WARN, FAIL, INFO = "pass", "warn", "fail", "info"
 # control characters, bidi controls that can reorder a line on screen, and characters that print as nothing: by
 # Unicode category (Cc, Cf with zero-width and tag characters, Zl, Zp, lone surrogates Cs), not a list
 _CANDIDATE = re.compile("[^\x20-\x7e]")         # printable ASCII is never unsafe: only the rest is looked up
-UNPRINTABLE = frozenset(("Cc", "Cf", "Zl", "Zp", "Cs"))
+UNPRINTABLE = frozenset(("Cc", "Cf", "Zl", "Zp", "Cs", "Cn"))   # Cn: unassigned in this Python's Unicode
 
 
 def _escape(m: re.Match) -> str:
