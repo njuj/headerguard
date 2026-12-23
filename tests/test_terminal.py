@@ -7,9 +7,10 @@ comments raw."""
 
 import io
 import json
+import tempfile
 import unicodedata
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from headerguard import cli
@@ -97,6 +98,21 @@ class Report(unittest.TestCase):
                 code, out = run("--no-color", "--fix", server)
                 self.assertEqual(raw_unsafe(out, "\n\t"), [])
                 self.assertIn("https://example.com/p" + SHOWN, out)
+
+
+class UnexpectedError(unittest.TestCase):
+    def test_the_traceback_of_an_unexpected_error_is_escaped(self):
+        bad = "".join(raw for raw, _ in HOSTILE)
+        shown = "".join(s for _, s in HOSTILE)
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, mock.patch("headerguard.cli.fetch", side_effect=RuntimeError("boom " + bad)), \
+                redirect_stderr(err):
+            code = cli.main(["example.com"])
+        err = err.getvalue()
+        self.assertEqual(code, 2)                    # the tool's own error code: 1 means findings
+        self.assertTrue(err.startswith("Traceback (most recent call last):"))
+        self.assertIn("\nRuntimeError: boom " + shown + "\n", err)
+        self.assertEqual(raw_unsafe(err), [])
 
 
 if __name__ == "__main__":
