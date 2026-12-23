@@ -149,7 +149,7 @@ headerguard example.com --fix headers         # ... as a Netlify / Cloudflare Pa
 - run: headerguard https://staging.example.com --min-grade A
 ```
 
-**Exit codes:** `0` ok · `1` below `--min-grade` · `2` network error
+**Exit codes:** `0` ok · `1` below `--min-grade` · `2` a site could not be fetched (network, DNS or TLS error; the other sites are still graded and printed), a bad option, or an unexpected error (its traceback, escaped, on stderr)
 
 ## Layout
 
@@ -182,7 +182,7 @@ headerguard reads answers from servers it does not control, and pages that may b
 * **Size.** At most 2 MB of the body is read, and only when it is HTML and not compressed (headerguard does not ask for compression; a `Content-Encoding: gzip` body is not inflated and the page checks are skipped). Python's HTTP client refuses more than 100 headers or a header line over 64 KB; that, a broken status line or a broken chunked body is reported as a fetch error (exit code 2), not a traceback.
 * **HTML.** The page is parsed once and never run. Unclosed tags no longer make the parser quadratic: 2 MB of `<a ` took over 120 s on Python 3.12 and now takes about 1 s. The slowest 2 MB pages measured (`<` repeated, or tags nested 400,000 deep) take 3 to 7 s on Python 3.12 and about 3 s on 3.15.
 * **Generated config.** A URL from the page reaches the CSP only through its scheme and host, and only if the host is a plain DNS name or IP address (an internationalised name is written as punycode; a user name and password are dropped). Quotes, `;`, `$`, `{}`, `%`, spaces and backslashes in a page's URLs therefore never reach the nginx, Apache or Caddy output, and the notes, which quote cookie names from the server, have control characters escaped so a folded header cannot start a config line. CI loads the output for the test page and for a page built to break out of it into real nginx, Apache and Caddy and compares the headers they send (`tests/config_in_servers.py`).
-* **Terminal.** Text from the server or the page (header values, cookie names, URLs, error messages) is printed with control characters, bidi overrides and zero-width characters escaped (`\x1b`, `\u202e`, `\u200b`); the JSON output escapes them as JSON does.
+* **Terminal.** Text from the server or the page (header values, cookie names, URLs, error messages) is printed with control characters, bidi overrides and zero-width characters escaped (`\x1b`, `\u202e`, `\u200b`). Escaping goes by Unicode category: every control, format (bidi, zero-width, tag characters), line or paragraph separator, lone surrogate and code point unassigned in the running Python's Unicode; private-use characters are not escaped. The JSON output escapes them as JSON does.
 
 Known limitations:
 
