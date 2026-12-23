@@ -21,8 +21,13 @@ UNICODE = {"arrow": "→", "sep": "·"}
 ASCII = {"arrow": "->", "sep": "|"}
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(clean(message))     # argparse quotes the offending argument (a file name can start with -)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="headerguard",
+    ap = _Parser(prog="headerguard",
                                  description="Grade a website's HTTP security headers, cookies and TLS from one request.")
     ap.add_argument("urls", nargs="+", help="URLs or bare hostnames (https:// is assumed)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
