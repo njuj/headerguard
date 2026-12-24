@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from dataclasses import asdict
 
 from . import __version__, fix
@@ -16,12 +17,17 @@ from .model import FAIL, INFO, PASS, WARN, clean
 
 STATUS_COLOR = {PASS: "32", WARN: "33", FAIL: "31", INFO: "2"}
 GRADE_COLOR = {"A+": "1;32", "A": "1;32", "B": "1;36", "C": "1;33", "D": "1;31", "F": "1;31"}
-UNICODE = {PASS: "✔", WARN: "⚠", FAIL: "✖", INFO: "·", "arrow": "→", "sep": "·"}
-ASCII = {PASS: "+", WARN: "!", FAIL: "x", INFO: "-", "arrow": "->", "sep": "|"}
+UNICODE = {"arrow": "→", "sep": "·"}
+ASCII = {"arrow": "->", "sep": "|"}
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(clean(message))     # argparse quotes the offending argument (a file name can start with -)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="headerguard",
+    ap = _Parser(prog="headerguard",
                                  description="Grade a website's HTTP security headers, cookies and TLS from one request.")
     ap.add_argument("urls", nargs="+", help="URLs or bare hostnames (https:// is assumed)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
@@ -68,7 +74,7 @@ def render(report: dict, color: bool, glyphs: dict) -> str:
     width = max(len(c["title"]) for c in report["checks"])
     for c in report["checks"]:
         penalty = paint(f"  -{c['penalty']}", STATUS_COLOR[c["status"]]) if c["penalty"] else ""
-        lines.append(f"   {paint(g[c['status']], STATUS_COLOR[c['status']])} {c['title']:<{width}}  " +
+        lines.append(f"   {paint(c['status'], STATUS_COLOR[c['status']])} {c['title']:<{width}}  " +
                      paint(clean(c["detail"]), "2" if c["status"] in (PASS, INFO) else "0") + penalty)
     return "\n".join(lines) + "\n"
 
@@ -82,6 +88,15 @@ def _glyphs(stream) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except Exception:  # noqa: BLE001 - a bug: Python's traceback, escaped (it can quote the input); 2, as 1 means findings
+        for line in traceback.format_exc().rstrip("\n").split("\n"):   # not splitlines(): it also splits on \x1c, \x85, \u2028
+            print(clean(line), file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str] | None) -> int:
     for s in (sys.stdout, sys.stderr):   # a piped Windows console is cp1252: never crash on a glyph
         try:
             s.reconfigure(encoding="utf-8", errors="replace")

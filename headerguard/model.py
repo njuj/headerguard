@@ -1,19 +1,30 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from . import page as html
 
 PASS, WARN, FAIL, INFO = "pass", "warn", "fail", "info"
-# control characters, bidi controls that can reorder a line on screen, and characters that print as nothing
-UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]")
+# control characters, bidi controls that can reorder a line on screen, and characters that print as nothing: by
+# Unicode category (Cc, Cf with zero-width and tag characters, Zl, Zp, lone surrogates Cs), not a list
+_CANDIDATE = re.compile("[^\x20-\x7e]")         # printable ASCII is never unsafe: only the rest is looked up
+UNPRINTABLE = frozenset(("Cc", "Cf", "Zl", "Zp", "Cs", "Cn"))   # Cn: unassigned in this Python's Unicode
+
+
+def _escape(m: re.Match) -> str:
+    c = m[0]
+    if unicodedata.category(c) not in UNPRINTABLE:
+        return c
+    n = ord(c)
+    return f"\\x{n:02x}" if n < 0x100 else f"\\u{n:04x}" if n < 0x10000 else f"\\U{n:08x}"
 
 
 def clean(text) -> str:
     """`text` from a server or a page, printable on one line: control and bidi characters escaped."""
-    return UNPRINTABLE.sub(lambda m: f"\\x{ord(m[0]):02x}" if ord(m[0]) < 0x100 else f"\\u{ord(m[0]):04x}", str(text))
+    return _CANDIDATE.sub(_escape, str(text))
 
 
 @dataclass
